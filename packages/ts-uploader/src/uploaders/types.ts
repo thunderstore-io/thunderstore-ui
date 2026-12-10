@@ -155,10 +155,3 @@ export type FinalizedUpload = {
   };
   partStates: CompletePartState[];
 };
-
-export type UploadPartError = {
-  code: string;
-  message: string;
-  retryable: boolean;
-  details: XMLHttpRequest;
-};
