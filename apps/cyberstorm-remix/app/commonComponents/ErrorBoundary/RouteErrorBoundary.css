@@ -41,6 +41,27 @@
     text-align: center;
   }
 
+  .error-boundary__body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .error-boundary__text {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    align-items: center;
+  }
+
+  .error-boundary__image {
+    width: 6rem;
+    height: auto;
+    border-radius: 0.75rem;
+  }
+
   /**
   * Status code glitch effect.
   * Note that this depends on the z-indexes used being above
