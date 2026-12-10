@@ -158,10 +158,23 @@ export function RouteErrorBoundary() {
         >
           <span>{statusCode}</span>
         </h1>
-        <h2 className="error-boundary__title">{errorTitle}</h2>
-        <p className="error-boundary__description">
-          {errorDescriptions[statusCode] ?? "Try again in a moment!"}
-        </p>
+        <div className="error-boundary__body">
+          {statusCode === 400 && (
+            <img
+              className="error-boundary__image"
+              alt=""
+              width="96"
+              height="96"
+              src="/cyberstorm-static/images/sus.webp"
+            />
+          )}
+          <div className="error-boundary__text">
+            <h2 className="error-boundary__title">{errorTitle}</h2>
+            <p className="error-boundary__description">
+              {errorDescriptions[statusCode] ?? "Try again in a moment!"}
+            </p>
+          </div>
+        </div>
       </div>
     </>
   );
