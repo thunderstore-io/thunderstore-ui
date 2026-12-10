@@ -9,13 +9,26 @@ import { TypedEventEmitter } from "@thunderstore/typed-event-emitter";
 
 import { getMD5WorkerManager } from "../workers";
 import { BaseUpload } from "./BaseUpload";
+import { Semaphore } from "./concurrency";
+import {
+  DEFAULT_MAX_ATTEMPTS,
+  UploadAttemptError,
+  errorIndicatesUploadComplete,
+  formatFailureMessage,
+  isAbortError,
+  isRetryableAttempt,
+  isTransientError,
+  isTransientHttpStatus,
+  retryAsync,
+} from "./retry";
 import type {
+  CompletePartState,
   CompleteUpload,
   FinalizedUpload,
   MultiPartUploadOptions,
+  PartState,
   PreparedUpload,
   UploadConfig,
-  UploadPartError,
   UploadPartStatus,
   UploadPartUrl,
   UploadProgress,
@@ -59,25 +72,63 @@ export interface IUploadHandle {
   onProgress: TypedEventEmitter<UploadProgress>;
 }
 
+type UploadInputs = {
+  file: File;
+  requestConfig: () => RequestConfig;
+  MPU: MultipartUpload;
+};
+
+type CreatedUpload = UploadInputs & {
+  uploadUrls: UploadPartUrl[];
+  usermedia: UserMedia;
+};
+
+type PartsReady = {
+  upload: PreparedUpload;
+  MPU: MultipartUpload;
+};
+
+type UploadedParts = {
+  tuples: [PreparedUpload, CompletePartState][];
+  MPU: MultipartUpload;
+};
+
+type ConfirmedUpload = {
+  upload: CompleteUpload;
+  MPU: MultipartUpload;
+};
+
 export class MultipartUpload extends BaseUpload {
   private file: File;
   private _handle?: UserMedia;
   private requestConfig: () => RequestConfig;
-  private executor?: GraphExecutor<CompleteUpload, FinalizedUpload>;
+  private executor?: GraphExecutor<ConfirmedUpload, FinalizedUpload>;
   private graphCompleteListener?: () => void;
+  private activeRequests = new Set<XMLHttpRequest>();
+  private _terminalError?: Error;
+  private serverAbort?: Promise<void>;
+  private resolveStop: () => void = () => {};
+  private stopPromise: Promise<void>;
 
   constructor(
     options: MultiPartUploadOptions,
     requestConfig: () => RequestConfig,
     config?: UploadConfig
   ) {
-    super(config);
+    super({
+      maxRetries: DEFAULT_MAX_ATTEMPTS,
+      maxConcurrentUploads: options.maxConcurrentUploads ?? 3,
+      ...config,
+    });
     this.file = options.file;
     this.metrics.totalBytes = this.file.size;
     this._handle = undefined;
     this.requestConfig = requestConfig;
     this.executor = undefined;
     this.graphCompleteListener = undefined;
+    this.stopPromise = new Promise((resolve) => {
+      this.resolveStop = resolve;
+    });
   }
 
   get handle(): UserMedia {
@@ -96,6 +147,77 @@ export class MultipartUpload extends BaseUpload {
     return this.status;
   }
 
+  get concurrencyLimit(): number {
+    return this.config.maxConcurrentUploads ?? 3;
+  }
+
+  get terminalError(): Error | undefined {
+    return this._terminalError;
+  }
+
+  isStopped(): boolean {
+    return (
+      this.status === "failed" ||
+      this.status === "aborted" ||
+      this.status === "paused"
+    );
+  }
+
+  runWithRetry<T>(
+    operation: (attempt: number, maxAttempts: number) => Promise<T>,
+    shouldRetry: (error: unknown) => boolean = isRetryableAttempt
+  ): Promise<T> {
+    return this.retryOperation(operation, shouldRetry);
+  }
+
+  noteRetry(): void {
+    this.metrics.retryCount += 1;
+  }
+
+  resetPartProgress(uniqueId: string, total: number): void {
+    this.updateProgress(uniqueId, {
+      total,
+      complete: 0,
+      status: "pending",
+    });
+  }
+
+  trackRequest(xhr: XMLHttpRequest): void {
+    this.activeRequests.add(xhr);
+  }
+
+  untrackRequest(xhr: XMLHttpRequest): void {
+    this.activeRequests.delete(xhr);
+  }
+
+  claimFailure(error: Error): boolean {
+    if (
+      this._terminalError ||
+      this.status === "failed" ||
+      this.status === "aborted"
+    ) {
+      this.abortActiveRequests();
+      return false;
+    }
+    this._terminalError = error;
+    this.setError({
+      code: "UPLOAD_FAILED",
+      message: error.message,
+      retryable: false,
+    });
+    this.setStatus("failed");
+    this.abortActiveRequests();
+    this.signalStop();
+    return true;
+  }
+
+  abortOnServer(): Promise<void> {
+    if (!this.serverAbort) {
+      this.serverAbort = this.postAbort();
+    }
+    return this.serverAbort;
+  }
+
   async start(): Promise<void> {
     if (this.status === "running") {
       this.setError({
@@ -107,15 +229,21 @@ export class MultipartUpload extends BaseUpload {
       return;
     }
 
-    // Upload inputs
-    const uploadInputsNode = new GraphNode<
-      unknown,
-      {
-        file: File;
-        requestConfig: () => RequestConfig;
-        MPU: MultipartUpload;
-      }
-    >(async () => {
+    this._terminalError = undefined;
+    this.serverAbort = undefined;
+    this.activeRequests.clear();
+    this.partsProgress = {};
+    this.metrics.uploadedBytes = 0;
+    this.metrics.retryCount = 0;
+    this.metrics.speedMatrix = [];
+    this.metrics.bytesPerSecond = 0;
+    this.setError(undefined);
+    this.stopPromise = new Promise((resolve) => {
+      this.resolveStop = resolve;
+    });
+    this.setStatus("running");
+
+    const uploadInputsNode = new GraphNode<unknown, UploadInputs>(async () => {
       return {
         file: this.file,
         requestConfig: this.requestConfig,
@@ -123,54 +251,20 @@ export class MultipartUpload extends BaseUpload {
       };
     });
 
-    // Create upload
-    const createUploadNode = new GraphNode<
-      {
-        file: File;
-        requestConfig: () => RequestConfig;
-        MPU: MultipartUpload;
-      },
-      {
-        file: File;
-        uploadUrls: UploadPartUrl[];
-        usermedia: UserMedia;
-        requestConfig: () => RequestConfig;
-        MPU: MultipartUpload;
-      }
-    >(createUpload);
-
-    // Create parts
-    const createPartsNode = new GraphNode<
-      {
-        file: File;
-        uploadUrls: UploadPartUrl[];
-        usermedia: UserMedia;
-        requestConfig: () => RequestConfig;
-        MPU: MultipartUpload;
-      },
-      {
-        upload: PreparedUpload;
-        MPU: MultipartUpload;
-      }
-    >(createParts);
-
-    // Do part uploads (this is somewhat of a extra layer for parallelization of the part uploads)
-    const doPartUploadsNode = new GraphNode<
-      {
-        upload: PreparedUpload;
-        MPU: MultipartUpload;
-      },
-      (UploadPartError | [PreparedUpload, CompletePartState])[]
-    >(doPartUploads);
-
-    // Confirm that parts are uploaded and no errors occurred
+    const createUploadNode = new GraphNode<UploadInputs, CreatedUpload>(
+      createUpload
+    );
+    const createPartsNode = new GraphNode<CreatedUpload, PartsReady>(
+      createParts
+    );
+    const doPartUploadsNode = new GraphNode<PartsReady, UploadedParts>(
+      doPartUploads
+    );
     const confirmPartsUploadedNode = new GraphNode<
-      (UploadPartError | [PreparedUpload, CompletePartState])[],
-      CompleteUpload
+      UploadedParts,
+      ConfirmedUpload
     >(confirmPartsAreUploaded);
-
-    // Finalize upload
-    const outputNode = new GraphNode<CompleteUpload, FinalizedUpload>(
+    const outputNode = new GraphNode<ConfirmedUpload, FinalizedUpload>(
       finalizeUpload
     );
 
@@ -181,7 +275,6 @@ export class MultipartUpload extends BaseUpload {
     GraphNode.soloLink(confirmPartsUploadedNode, outputNode);
 
     this.executor = new GraphExecutor(outputNode);
-
     this.graphCompleteListener = this.executor.onGraphComplete.addListener(
       (output) => {
         this.handle = output.usermedia;
@@ -191,14 +284,29 @@ export class MultipartUpload extends BaseUpload {
 
     try {
       await this.executor.executeGraph();
+    } catch (error) {
+      if (this.status !== "failed" && this.status !== "aborted") {
+        const message = formatFailureMessage(error);
+        this.setError({
+          code: "UPLOAD_FAILED",
+          message,
+          retryable: false,
+        });
+        this.setStatus("failed");
+      }
+      if (error instanceof Error) {
+        throw error;
+      }
+      throw new Error(formatFailureMessage(error));
     } finally {
-      // Remove the listener to prevent memory leaks
-      this.graphCompleteListener();
+      this.removeGraphListener();
     }
   }
 
   async pause() {
     if (this.executor) {
+      this.abortActiveRequests();
+      this.signalStop();
       await this.executor.stopExecution();
       this.setStatus("paused");
     } else {
@@ -228,27 +336,12 @@ export class MultipartUpload extends BaseUpload {
   }
 
   async abort() {
-    if (this.executor) {
-      await this.executor.stopExecution();
-      if (this.graphCompleteListener) {
-        this.graphCompleteListener();
-      }
-      if (this.handle.status !== "upload_complete") {
-        // This might be bad, but we can't abort something that is done.
-        this.handle = await postUsermediaAbort({
-          config: this.requestConfig,
-          params: {
-            uuid: this.handle.uuid,
-          },
-          data: {},
-          queryParams: {},
-          useSession: true,
-        });
-      }
-      // Reset the executor to prevent further uploads with stale upload state
-      this.executor = undefined;
-      this.setStatus("aborted");
-    } else {
+    this.abortActiveRequests();
+    this.signalStop();
+    if (this.status === "complete") {
+      return;
+    }
+    if (!this.executor) {
       this.setError({
         code: "EXECUTOR_NOT_INITIALIZED",
         message: "Executor not initialized, cannot pause upload",
@@ -256,7 +349,14 @@ export class MultipartUpload extends BaseUpload {
         details: undefined,
       });
       this.setStatus("failed");
+      return;
     }
+
+    this.setStatus("aborted");
+    await this.executor.stopExecution();
+    this.removeGraphListener();
+    this.executor = undefined;
+    await this.abortOnServer();
   }
 
   async retry() {
@@ -273,77 +373,114 @@ export class MultipartUpload extends BaseUpload {
       this.setStatus("failed");
     }
   }
+
+  private retryOperation<T>(
+    operation: (attempt: number, maxAttempts: number) => Promise<T>,
+    shouldRetry: (error: unknown) => boolean
+  ): Promise<T> {
+    return retryAsync(operation, {
+      maxAttempts: this.config.maxRetries ?? DEFAULT_MAX_ATTEMPTS,
+      retryDelayMs: this.config.retryDelay ?? 1000,
+      shouldRetry,
+      shouldAbort: () => this.isStopped(),
+      aborted: this.stopPromise,
+    });
+  }
+
+  private abortActiveRequests() {
+    const requests = [...this.activeRequests];
+    this.activeRequests.clear();
+    for (const xhr of requests) {
+      try {
+        xhr.abort();
+      } catch {
+        // Keep the original upload error if a request is already finished.
+      }
+    }
+  }
+
+  private signalStop() {
+    this.resolveStop();
+  }
+
+  private removeGraphListener() {
+    if (this.graphCompleteListener) {
+      this.graphCompleteListener();
+      this.graphCompleteListener = undefined;
+    }
+  }
+
+  private async postAbort(): Promise<void> {
+    if (!this._handle || this._handle.status === "upload_complete") {
+      return;
+    }
+    try {
+      this._handle = await postUsermediaAbort({
+        config: this.requestConfig,
+        params: {
+          uuid: this._handle.uuid,
+        },
+        data: {},
+        queryParams: {},
+        useSession: true,
+      });
+    } catch {
+      // The part or finish error is the one the user should see.
+    }
+  }
 }
 
-async function createUpload(props: {
-  file: File;
-  requestConfig: () => RequestConfig;
-  MPU: MultipartUpload;
-}): Promise<{
-  file: File;
-  uploadUrls: UploadPartUrl[];
-  usermedia: UserMedia;
-  requestConfig: () => RequestConfig;
-  MPU: MultipartUpload;
-}> {
-  // Initialize upload
-  const { user_media, upload_urls } = await postUsermediaInitiate({
-    config: props.requestConfig,
-    params: {},
-    data: {
-      filename: props.file.name,
-      file_size_bytes: props.file.size,
-    },
-    queryParams: {},
-    useSession: true,
-  });
+async function createUpload(props: UploadInputs): Promise<CreatedUpload> {
+  let initiated: Awaited<ReturnType<typeof postUsermediaInitiate>>;
+  try {
+    initiated = await props.MPU.runWithRetry(
+      () =>
+        postUsermediaInitiate({
+          config: props.requestConfig,
+          params: {},
+          data: {
+            filename: props.file.name,
+            file_size_bytes: props.file.size,
+          },
+          queryParams: {},
+          useSession: true,
+        }),
+      isTransientError
+    );
+  } catch (error) {
+    if (props.MPU.isStopped()) {
+      throw error instanceof Error ? error : new Error("Upload was aborted");
+    }
+    throw new Error(formatFailureMessage(error));
+  }
 
-  props.MPU.handle = user_media;
-
+  props.MPU.handle = initiated.user_media;
   return {
     file: props.file,
-    uploadUrls: upload_urls,
-    usermedia: user_media,
+    uploadUrls: initiated.upload_urls,
+    usermedia: initiated.user_media,
     requestConfig: props.requestConfig,
     MPU: props.MPU,
   };
 }
 
-async function createParts(props: {
-  file: File;
-  requestConfig: () => RequestConfig;
-  uploadUrls: UploadPartUrl[];
-  usermedia: UserMedia;
-  MPU: MultipartUpload;
-}): Promise<{
-  upload: PreparedUpload;
-  MPU: MultipartUpload;
-}> {
-  const uploadParts = props.uploadUrls.map((x) => ({
-    payload: slicePart(props.file, x.offset, x.length),
+async function createParts(props: CreatedUpload): Promise<PartsReady> {
+  const uploadParts = props.uploadUrls.map((partUrl) => ({
+    payload: slicePart(props.file, partUrl.offset, partUrl.length),
     meta: {
-      part_number: x.part_number,
-      url: x.url,
+      part_number: partUrl.part_number,
+      url: partUrl.url,
     },
   }));
 
   const partStates: PartStates = {};
-
-  for (let i = 0; i < uploadParts.length; i++) {
+  for (let i = 0; i < uploadParts.length; i += 1) {
     const uniqueId = `${props.usermedia.uuid}-${uploadParts[i].meta.part_number}`;
-
-    props.MPU.addPart(uniqueId, {
-      total: uploadParts[i].payload.size,
-      complete: 0,
-      status: "prepared",
-    });
-
     props.MPU.updateProgress(uniqueId, {
       total: uploadParts[i].payload.size,
       complete: 0,
       status: "prepared",
     });
-
     partStates[uniqueId] = {
       part: uploadParts[i],
       uniqueId,
@@ -354,85 +491,68 @@ async function createParts(props: {
     };
   }
 
-  const upload: PreparedUpload = {
-    requestConfig: props.requestConfig,
-    usermedia: props.usermedia,
-    partStates: Object.values(partStates),
-  };
-
   return {
-    upload,
+    upload: {
+      requestConfig: props.requestConfig,
+      usermedia: props.usermedia,
+      partStates: Object.values(partStates),
+    },
     MPU: props.MPU,
   };
 }
 
-// TODO: This could be simplified
-async function uploadPart(input: {
-  upload: PreparedUpload;
-  partNumber: number;
-  MPU: MultipartUpload;
-}): Promise<UploadPartError | [PreparedUpload, CompletePartState]> {
-  const { upload, partNumber, MPU } = input;
+async function uploadPartOnce(
+  partState: PartState,
+  MPU: MultipartUpload
+): Promise<CompletePartState> {
+  if (MPU.isStopped()) {
+    throw new UploadAttemptError("Upload was aborted", "ABORTED", false);
+  }
 
-  const { promise, resolve, reject } = Promise.withResolvers<
-    UploadPartError | [PreparedUpload, CompletePartState]
-  >();
+  let checksum: string;
+  try {
+    checksum = await getMD5WorkerManager().calculateMD5(
+      partState.uniqueId,
+      partState.part.payload
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    partState.error = message;
+    partState.state = "failed";
+    throw new UploadAttemptError(message, "CHECKSUM_FAILED", true);
+  }
 
-  // Bit of a janky way to find the partstate
-  let partState = undefined;
-  const partStates = upload.partStates.filter(
-    (partState) => partState.part.meta.part_number === partNumber
-  );
-  partState = partStates.length > 0 ? partStates[0] : undefined;
+  if (MPU.isStopped()) {
+    throw new UploadAttemptError("Upload was aborted", "ABORTED", false);
+  }
+  partState.checksum = checksum;
 
-  if (partState === undefined) {
-    reject({
-      code: "PART_STATE_NOT_FOUND",
-      message: `Part state not found for part number: ${partNumber}`,
-      retryable: false,
-      details: undefined,
-    });
-  } else {
-    if (
-      MPU.currentStatus === "paused" ||
-      MPU.currentStatus === "aborted" ||
-      MPU.currentStatus === "failed"
-    ) {
-      reject();
-    }
-
-    let checksum: string;
-    try {
-      checksum = await getMD5WorkerManager().calculateMD5(
-        partState.uniqueId,
-        partState.part.payload
-      );
-      partState.checksum = checksum;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      partState.error = message;
-      partState.state = "failed";
-      reject({
-        code: "CHECKSUM_FAILED",
-        message,
-        retryable: true,
-        details: undefined,
-      });
-      return promise;
-    }
-
+  return await new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let settled = false;
 
-    // Set up progress tracking
+    const finish = (settle: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      MPU.untrackRequest(xhr);
+      settle();
+    };
+
+    const fail = (error: UploadAttemptError) => {
+      partState.error = error.message;
+      partState.state = error.code === "ABORTED" ? "aborted" : "failed";
+      finish(() => reject(error));
+    };
+
     xhr.upload.onprogress = (event) => {
-      // console.log(this.status);
-      if (
-        MPU.currentStatus === "paused" ||
-        MPU.currentStatus === "aborted" ||
-        MPU.currentStatus === "failed"
-      ) {
+      if (settled) {
+        return;
+      }
+      if (MPU.isStopped()) {
         xhr.abort();
-        reject();
+        return;
       }
       if (event.lengthComputable) {
         MPU.updateProgress(partState.uniqueId, {
@@ -447,163 +567,216 @@ async function uploadPart(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         const etag = xhr.getResponseHeader("ETag");
         if (!etag) {
-          partState.error = `ETAG missing on part upload: ${partState.part.meta.part_number}`;
-          partState.state = "failed";
-          reject({
-            code: "ETAG_MISSING",
-            message: `ETAG missing on part upload: ${partState.part.meta.part_number}`,
-            retryable: true,
-            details: xhr,
-          });
-        } else {
-          partState.part.etag = etag;
-          partState.etag = etag;
-          partState.state = "complete";
-          // TODO: Add a type guard here
-          resolve([upload, partState as CompletePartState]);
+          fail(
+            new UploadAttemptError(
+              `ETAG missing on part upload: ${partState.part.meta.part_number}`,
+              "ETAG_MISSING",
+              true
+            )
+          );
+          return;
         }
-      } else {
-        partState.error = `HTTP error: ${xhr.status}`;
-        partState.state = "failed";
-        reject({
-          code: "UPLOAD_FAILED",
-          message: `HTTP error: ${xhr.status}`,
-          retryable: true,
-          details: xhr,
+        partState.part.etag = etag;
+        partState.etag = etag;
+        partState.state = "complete";
+        partState.error = undefined;
+        MPU.updateProgress(partState.uniqueId, {
+          total: partState.part.payload.size,
+          complete: partState.part.payload.size,
+          status: "complete",
         });
+        finish(() => resolve(partState as CompletePartState));
+        return;
       }
+      fail(
+        new UploadAttemptError(
+          `HTTP ${xhr.status}`,
+          "UPLOAD_FAILED",
+          isTransientHttpStatus(xhr.status)
+        )
+      );
     };
 
     xhr.onerror = () => {
-      partState.error = "Network error";
-      partState.state = "failed";
-      reject({
-        code: "UPLOAD_FAILED",
-        message: "Network error",
-        retryable: true,
-        details: xhr,
-      });
+      fail(new UploadAttemptError("Network error", "UPLOAD_FAILED", true));
+    };
+
+    xhr.onabort = () => {
+      fail(new UploadAttemptError("Upload was aborted", "ABORTED", false));
     };
 
     xhr.open("PUT", partState.part.meta.url);
     xhr.setRequestHeader("Content-MD5", checksum);
+    MPU.trackRequest(xhr);
     xhr.send(partState.part.payload);
-  }
-  return promise;
+  });
 }
 
-async function doPartUploads(props: {
+async function uploadPartWithRetry(input: {
   upload: PreparedUpload;
+  partState: PartState;
   MPU: MultipartUpload;
-}): Promise<(UploadPartError | [PreparedUpload, CompletePartState])[]> {
-  const uploadPartNodes = props.upload.partStates.map((partState) => {
-    const inputNode = new GraphNode<
-      unknown,
-      {
-        upload: PreparedUpload;
-        partNumber: number;
-        MPU: MultipartUpload;
+  semaphore: Semaphore;
+}): Promise<[PreparedUpload, CompletePartState]> {
+  const { upload, partState, MPU, semaphore } = input;
+  const partNumber = partState.part.meta.part_number;
+
+  try {
+    const completed = await MPU.runWithRetry(async (attempt, maxAttempts) => {
+      await semaphore.acquire();
+      try {
+        if (MPU.isStopped()) {
+          throw new UploadAttemptError("Upload was aborted", "ABORTED", false);
+        }
+        return await uploadPartOnce(partState, MPU);
+      } catch (error) {
+        const canRetry =
+          isRetryableAttempt(error) &&
+          attempt < maxAttempts &&
+          !MPU.isStopped();
+        if (canRetry) {
+          MPU.noteRetry();
+          MPU.resetPartProgress(
+            partState.uniqueId,
+            partState.part.payload.size
+          );
+        } else if (!isAbortError(error) && !MPU.isStopped()) {
+          // Mark the upload failed before releasing the slot so a queued
+          // part cannot start after this one has given up.
+          MPU.claimFailure(formatPartFailure(partNumber, error));
+        }
+        throw error;
+      } finally {
+        semaphore.release();
       }
-    >(async () => {
-      return {
-        upload: props.upload,
-        partNumber: partState.part.meta.part_number,
-        MPU: props.MPU,
-      };
-    });
-
-    const uploadPartNode = new GraphNode<
-      {
-        upload: PreparedUpload;
-        partNumber: number;
-        MPU: MultipartUpload;
-      },
-      UploadPartError | [PreparedUpload, CompletePartState]
-    >(uploadPart);
-
-    GraphNode.soloLink(inputNode, uploadPartNode);
-    return uploadPartNode;
-  });
-
-  const outputs = uploadPartNodes.map((node) => {
-    return new GraphExecutor(node).executeGraph();
-  });
-
-  return Promise.all(outputs);
+    }, isRetryableAttempt);
+    return [upload, completed];
+  } catch (error) {
+    if (MPU.terminalError) {
+      await MPU.abortOnServer();
+      throw MPU.terminalError;
+    }
+    if (error instanceof Error) {
+      throw error;
+    }
+    throw new Error("Upload was aborted");
+  }
 }
 
-const isUploadPartError = (e: unknown): e is UploadPartError =>
-  e instanceof Object && "code" in e;
+async function doPartUploads(props: PartsReady): Promise<UploadedParts> {
+  const semaphore = new Semaphore(props.MPU.concurrencyLimit);
+  const tuples: [PreparedUpload, CompletePartState][] = new Array(
+    props.upload.partStates.length
+  );
+  let stray: unknown;
 
-// TODO: This could be removed if the uploadPart function bubbled up the errors correctly
-async function confirmPartsAreUploaded(
-  uploadAndPartTuples: (UploadPartError | [PreparedUpload, CompletePartState])[]
-): Promise<CompleteUpload> {
-  const errors = uploadAndPartTuples.filter(isUploadPartError);
-  if (errors.length > 0) {
-    throw new Error(
-      `Upload failed with errors: ${errors
-        .map((e) => `${e.code}: ${e.message}`)
-        .join(", ")}`
-    );
+  await Promise.all(
+    props.upload.partStates.map(async (partState, index) => {
+      try {
+        tuples[index] = await uploadPartWithRetry({
+          upload: props.upload,
+          partState,
+          MPU: props.MPU,
+          semaphore,
+        });
+      } catch (error) {
+        stray = stray ?? error;
+      }
+    })
+  );
+
+  if (props.MPU.terminalError) {
+    throw props.MPU.terminalError;
   }
+  if (props.MPU.isStopped()) {
+    throw new Error("Upload was aborted");
+  }
+  if (tuples.some((tuple) => tuple === undefined)) {
+    throw stray instanceof Error ? stray : new Error("Upload failed");
+  }
+  return {
+    tuples,
+    MPU: props.MPU,
+  };
+}
 
-  // Confirm that all tuples are related to the same upload
+async function confirmPartsAreUploaded(
+  props: UploadedParts
+): Promise<ConfirmedUpload> {
   const uploadsMap = new Map<string, PreparedUpload>();
   const partStates: CompletePartState[] = [];
-  uploadAndPartTuples
-    .filter(
-      (x): x is [PreparedUpload, CompletePartState] => !isUploadPartError(x)
-    )
-    .forEach((uNpT) => {
-      const [preparedUpload, completePartState] = uNpT;
-      if (!uploadsMap.has(preparedUpload.usermedia.uuid)) {
-        uploadsMap.set(preparedUpload.usermedia.uuid, preparedUpload);
-      }
-      partStates.push(completePartState);
-    });
+  for (const [preparedUpload, completePartState] of props.tuples) {
+    if (!uploadsMap.has(preparedUpload.usermedia.uuid)) {
+      uploadsMap.set(preparedUpload.usermedia.uuid, preparedUpload);
+    }
+    partStates.push(completePartState);
+  }
 
-  // Check that the uploads are related to the same upload handle
-  // Refactor this, if it somepoint turns out that we want to have multiple uploads in the same batch
   if (uploadsMap.size !== 1) {
-    throw new Error("Uploads are not related to the same upload handle");
+    throw new Error(
+      uploadsMap.size === 0
+        ? "No uploads found"
+        : "Uploads are not related to the same upload handle"
+    );
   }
   const preparedUpload = uploadsMap.values().next().value;
   if (!preparedUpload) {
     throw new Error("No uploads found");
   }
 
-  // Convert to a complete upload
-  const completeUpload: CompleteUpload = {
-    requestConfig: preparedUpload.requestConfig,
-    usermedia: preparedUpload.usermedia,
-    partStates: partStates,
+  return {
+    upload: {
+      requestConfig: preparedUpload.requestConfig,
+      usermedia: preparedUpload.usermedia,
+      partStates,
+    },
+    MPU: props.MPU,
   };
-  return completeUpload;
 }
 
 async function finalizeUpload(
-  upload: CompleteUpload
+  props: ConfirmedUpload
 ): Promise<FinalizedUpload> {
-  upload.usermedia = await postUsermediaFinish({
-    config: upload.requestConfig,
-    params: {
-      uuid: upload.usermedia.uuid,
-    },
-    data: {
-      parts: upload.partStates.map((ps) => {
-        return {
-          ETag: ps.etag,
-          PartNumber: ps.part.meta.part_number,
-        };
-      }),
-    },
-    queryParams: {},
-    useSession: true,
-  });
-  if (upload.usermedia.status !== "upload_complete") {
-    throw new Error("Upload failed");
-  } else {
-    return upload as FinalizedUpload;
+  try {
+    props.upload.usermedia = await props.MPU.runWithRetry(
+      () =>
+        postUsermediaFinish({
+          config: props.upload.requestConfig,
+          params: {
+            uuid: props.upload.usermedia.uuid,
+          },
+          data: {
+            parts: props.upload.partStates.map((partState) => ({
+              ETag: partState.etag,
+              PartNumber: partState.part.meta.part_number,
+            })),
+          },
+          queryParams: {},
+          useSession: true,
+        }),
+      isTransientError
+    );
+  } catch (error) {
+    if (errorIndicatesUploadComplete(error)) {
+      props.upload.usermedia = {
+        ...props.upload.usermedia,
+        status: "upload_complete",
+      };
+    } else if (props.MPU.isStopped()) {
+      throw error instanceof Error ? error : new Error("Upload was aborted");
+    } else {
+      throw new Error(formatFailureMessage(error));
+    }
   }
+
+  if (props.upload.usermedia.status !== "upload_complete") {
+    throw new Error("Upload failed");
+  }
+  return props.upload as FinalizedUpload;
+}
+
+function formatPartFailure(partNumber: number, error: unknown): Error {
+  const reason =
+    error instanceof Error && error.message ? error.message : "Upload failed";
+  return new Error(`Part ${partNumber} failed: ${reason}`);
 }
