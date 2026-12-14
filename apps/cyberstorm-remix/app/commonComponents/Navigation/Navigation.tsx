@@ -807,14 +807,14 @@ export function MobileNavigationMenu(props: {
             href="https://blog.thunderstore.io/"
             rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
           >
-            News
+            Blog
           </NewLink>
           <NewLink
             primitiveType="link"
             href="https://wiki.thunderstore.io/"
             rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
           >
-            Wiki
+            Thunderstore Wiki
           </NewLink>
         </section>
         <div className="mobile-navigation__divider" />

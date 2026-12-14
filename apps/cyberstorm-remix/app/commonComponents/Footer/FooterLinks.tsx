@@ -19,6 +19,24 @@ export function FooterLinks({ domain }: { domain: string }) {
               Communities
             </NewLink>
           </li>
+          <li>
+            <NewLink
+              primitiveType="link"
+              href="https://blog.thunderstore.io/"
+              rootClasses="footer-link"
+            >
+              Blog
+            </NewLink>
+          </li>
+          <li>
+            <NewLink
+              primitiveType="link"
+              href="https://wiki.thunderstore.io/"
+              rootClasses="footer-link"
+            >
+              Thunderstore Wiki
+            </NewLink>
+          </li>
         </ul>
       </div>
       <div className="footer-links__section" aria-label="Developer links">
