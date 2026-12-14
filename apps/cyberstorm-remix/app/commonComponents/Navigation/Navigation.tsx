@@ -4,6 +4,7 @@ import {
   faCaretDown,
   faCaretRight,
   faCog,
+  faEllipsisVertical,
   faGamepad,
   faLongArrowLeft,
   faUpload,
@@ -321,6 +322,61 @@ export function Navigation(props: {
                   <NewIcon csMode="inline" noWrapper>
                     <FontAwesomeIcon icon={faArrowUpRight} />
                   </NewIcon>
+                </NewLink>
+              </NewDropDownItem>
+            </NewDropDown>
+            <NewDropDown
+              trigger={
+                <NewButton
+                  csSize="small"
+                  csVariant="secondary"
+                  csModifiers={["ghost", "only-icon"]}
+                  aria-label="More"
+                >
+                  <NewIcon csMode="inline" noWrapper>
+                    <FontAwesomeIcon icon={faEllipsisVertical} />
+                  </NewIcon>
+                </NewButton>
+              }
+              rootClasses="navigation-header__more-dropdown"
+            >
+              <NewDropDownItem rootClasses="navigation-header--focus">
+                <NewLink
+                  primitiveType="link"
+                  rootClasses={classnames(
+                    "navigation-header__externalLink",
+                    "dropdown__item"
+                  )}
+                  href="https://wiki.thunderstore.io/"
+                >
+                  Thunderstore Wiki
+                  <NewIcon csMode="inline" noWrapper>
+                    <FontAwesomeIcon icon={faArrowUpRight} />
+                  </NewIcon>
+                </NewLink>
+              </NewDropDownItem>
+              <NewDropDownItem rootClasses="navigation-header--focus">
+                <NewLink
+                  primitiveType="link"
+                  rootClasses={classnames(
+                    "navigation-header__externalLink",
+                    "dropdown__item"
+                  )}
+                  href="https://blog.thunderstore.io/"
+                >
+                  Blog
+                  <NewIcon csMode="inline" noWrapper>
+                    <FontAwesomeIcon icon={faArrowUpRight} />
+                  </NewIcon>
+                </NewLink>
+              </NewDropDownItem>
+              <NewDropDownItem>
+                <NewLink
+                  primitiveType="link"
+                  rootClasses={"dropdown__item"}
+                  href="https://pages.thunderstore.io/p/contact-us"
+                >
+                  Contact Us
                 </NewLink>
               </NewDropDownItem>
             </NewDropDown>
