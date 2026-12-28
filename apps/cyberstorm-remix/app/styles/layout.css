@@ -282,6 +282,10 @@
     .layout__main--package-detail .package-listing__narrow-actions {
       display: flex;
     }
+
+    .layout__main--ads {
+      column-gap: 0;
+    }
   }
 
   /* Stepped side reservation: each step is a standard rail width (+2px slot

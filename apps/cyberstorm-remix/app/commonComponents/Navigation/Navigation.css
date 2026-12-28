@@ -165,6 +165,10 @@
     min-width: 14rem;
   }
 
+  .navigation-header__more-dropdown {
+    width: 12.75rem;
+  }
+
   /* Teams submenu: cap the height so a user in many teams gets a scrollable
      list instead of one that runs off the bottom of the screen. The filter box
      and "All Teams" link stay pinned; only the team list scrolls. */
