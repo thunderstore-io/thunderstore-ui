@@ -846,20 +846,6 @@ export function MobileNavigationMenu(props: {
         <section>
           <NewLink
             primitiveType="link"
-            href="https://pages.thunderstore.io/p/contact-us"
-            rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
-          >
-            Contact Us
-          </NewLink>
-          <NewLink
-            primitiveType="link"
-            href="https://pages.thunderstore.io/p/privacy-policy"
-            rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
-          >
-            Privacy Policy
-          </NewLink>
-          <NewLink
-            primitiveType="link"
             href="https://blog.thunderstore.io/"
             rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
           >
@@ -871,6 +857,20 @@ export function MobileNavigationMenu(props: {
             rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
           >
             Thunderstore Wiki
+          </NewLink>
+          <NewLink
+            primitiveType="link"
+            href="https://pages.thunderstore.io/p/contact-us"
+            rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
+          >
+            Contact Us
+          </NewLink>
+          <NewLink
+            primitiveType="link"
+            href="https://pages.thunderstore.io/p/privacy-policy"
+            rootClasses="mobile-navigation__popover-item mobile-navigation__popover--thin"
+          >
+            Privacy Policy
           </NewLink>
         </section>
         <div className="mobile-navigation__divider" />
