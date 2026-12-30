@@ -256,6 +256,14 @@ describe("setParamsBlobCategories", () => {
       excludedCategories: "",
     });
   });
+
+  test("goes back to page 1", () => {
+    const setter = vi.fn();
+
+    setParamsBlobCategories(setter, { ...baseBlob, page: 3 }, []);
+
+    expect(setter).toHaveBeenCalledWith(baseBlob);
+  });
 });
 
 describe("synchronizeSearchParams", () => {
@@ -492,7 +500,7 @@ describe("clearAll", () => {
     excludedCategories: "cat2",
   };
 
-  test("clears search and categories without changing other properties", () => {
+  test("clears search and categories and goes back to page 1, keeping the rest", () => {
     const setter = vi.fn();
     const clearFn = clearAll(setter, baseBlob);
 
@@ -501,6 +509,7 @@ describe("clearAll", () => {
     expect(setter).toHaveBeenCalledWith({
       ...baseBlob,
       search: "",
+      page: 1,
       includedCategories: "",
       excludedCategories: "",
     });

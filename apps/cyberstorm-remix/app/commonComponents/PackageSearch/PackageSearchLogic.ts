@@ -108,7 +108,7 @@ export const setParamsBlobCategories = (
   oldBlob: SearchParamsType,
   v: CategorySelection[]
 ) => {
-  const newSearchParams = { ...oldBlob };
+  const newSearchParams = { ...oldBlob, page: 1 };
   const includedCategories = v
     .filter((c) => c.selection === "include")
     .map((c) => c.id);
@@ -150,6 +150,7 @@ export const clearAll =
     setter({
       ...oldBlob,
       search: "",
+      page: 1,
       includedCategories: "",
       excludedCategories: "",
     });
