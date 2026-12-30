@@ -183,7 +183,12 @@ export function CardPackage(props: Props) {
         </div>
 
         {hasDescription ? (
-          <p className="card-package__description">{packageData.description}</p>
+          <p
+            className="card-package__description"
+            title={packageData.description}
+          >
+            {packageData.description}
+          </p>
         ) : null}
 
         {hasCategories ? (

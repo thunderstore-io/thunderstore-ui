@@ -158,9 +158,14 @@
   }
 
   .card-package__description {
+    display: -webkit-box;
     grid-area: desc;
+
+    /* Stretched to a taller row, the lines past the clamp would show again. */
+    align-self: start;
     min-width: 0;
     min-height: 0;
+    overflow: hidden;
     color: var(--card-package--description-color);
     font-weight: var(--font-weight-regular);
     font-size: var(--font-size-body-md);
@@ -168,6 +173,8 @@
     font-style: normal;
     line-height: var(--line-height-md);
     overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
   }
 
   .card-package__tags {
@@ -225,6 +232,10 @@
     .card-package__author,
     .card-package__description {
       font-size: var(--font-size-body-sm);
+    }
+
+    .card-package__description {
+      -webkit-line-clamp: 3;
     }
 
     .card-package__footer {
