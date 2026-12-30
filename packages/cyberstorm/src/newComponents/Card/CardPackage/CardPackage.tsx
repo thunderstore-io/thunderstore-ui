@@ -35,6 +35,12 @@ import {
   type CardPackageSizes,
 } from "./CardPackage.types";
 
+// Categories shown before the rest collapse behind "+n": two lines on desktop
+// cards, one line on cards under 14rem (two per row on phones). Both limits
+// render and CardPackage.css picks one by card width, so SSR and the client agree.
+const CATEGORY_LIMIT = 4;
+const CATEGORY_LIMIT_NARROW = 1;
+
 interface Props {
   packageData: PackageListing;
   isLiked: boolean;
@@ -71,6 +77,8 @@ export function CardPackage(props: Props) {
       new Date(packageData.last_updated).toLocaleString(navigator.languages)
     );
   }, [packageData.last_updated]);
+
+  const [showAllCategories, setShowAllCategories] = useState(false);
 
   const hasDescription = packageData.description.trim().length > 0;
   const hasCategories = packageData.categories.length > 0;
@@ -110,6 +118,29 @@ export function CardPackage(props: Props) {
       ) : null}
     </>
   );
+
+  // A button, because phones have no hover to reveal the hidden filter links.
+  const renderCategoryToggle = (limit: number, width: "wide" | "narrow") =>
+    sortedCategories.length > limit ? (
+      <NewTag
+        csMode="button"
+        csVariant="primary"
+        csSize="xsmall"
+        csModifiers={["dark"]}
+        rootClasses={`card-package__more card-package__more--${width}`}
+        aria-expanded={showAllCategories}
+        aria-label={
+          showAllCategories
+            ? "Show fewer categories"
+            : `Show all ${sortedCategories.length} categories`
+        }
+        onClick={() => setShowAllCategories((shown) => !shown)}
+      >
+        {showAllCategories
+          ? "Show less"
+          : `+${sortedCategories.length - limit}`}
+      </NewTag>
+    ) : null;
 
   return (
     <div
@@ -183,12 +214,22 @@ export function CardPackage(props: Props) {
         </div>
 
         {hasDescription ? (
-          <p className="card-package__description">{packageData.description}</p>
+          <p
+            className="card-package__description"
+            title={packageData.description}
+          >
+            {packageData.description}
+          </p>
         ) : null}
 
         {hasCategories ? (
-          <div className="card-package__tags">
-            {sortedCategories.map((c) => (
+          <div
+            className={classnames(
+              "card-package__tags",
+              showAllCategories ? undefined : "card-package__tags--collapsed"
+            )}
+          >
+            {sortedCategories.map((c, index) => (
               <NewTag
                 csMode="link"
                 href={`/c/${packageData.community_identifier}/?includedCategories=${c.id}`}
@@ -196,10 +237,19 @@ export function CardPackage(props: Props) {
                 csVariant="primary"
                 csSize="xsmall"
                 csModifiers={["dark", "hoverable"]}
+                rootClasses={
+                  index >= CATEGORY_LIMIT
+                    ? "card-package__tag--extra"
+                    : index >= CATEGORY_LIMIT_NARROW
+                      ? "card-package__tag--extra-narrow"
+                      : undefined
+                }
               >
                 <span>{c.name}</span>
               </NewTag>
             ))}
+            {renderCategoryToggle(CATEGORY_LIMIT, "wide")}
+            {renderCategoryToggle(CATEGORY_LIMIT_NARROW, "narrow")}
           </div>
         ) : null}
 

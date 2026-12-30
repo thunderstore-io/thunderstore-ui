@@ -4,11 +4,14 @@
     display: grid;
     grid-template:
       "image" auto
-      "content" 1fr;
+      "content" 1fr / minmax(0, 1fr);
     border-radius: var(--card-package-border-radius);
     overflow-wrap: anywhere;
     background-color: var(--card-package-background-color);
     transition: var(--card-package-transition);
+
+    /* Lets the card's contents adapt to its own width. */
+    container: card-package / inline-size;
   }
 
   .card-package__media {
@@ -52,11 +55,14 @@
   .card-package__content {
     display: grid;
     grid-area: content;
+
+    /* minmax(0, 1fr): a long category name ellipsizes instead of widening the
+       card. */
     grid-template:
       "info" auto
       "desc" 1fr
       "tags" auto
-      "footer" auto;
+      "footer" auto / minmax(0, 1fr);
     gap: var(--gap-sm);
     padding: 0.75rem;
   }
@@ -152,9 +158,14 @@
   }
 
   .card-package__description {
+    display: -webkit-box;
     grid-area: desc;
+
+    /* Stretched to a taller row, the lines past the clamp would show again. */
+    align-self: start;
     min-width: 0;
     min-height: 0;
+    overflow: hidden;
     color: var(--card-package--description-color);
     font-weight: var(--font-weight-regular);
     font-size: var(--font-size-body-md);
@@ -162,6 +173,8 @@
     font-style: normal;
     line-height: var(--line-height-md);
     overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
   }
 
   .card-package__tags {
@@ -170,6 +183,13 @@
     grid-area: tags;
     gap: var(--gap-2xs);
     justify-content: flex-start;
+  }
+
+  /* Categories past the limit hide behind the "+n" toggle. Each limit has its
+     own toggle; the narrow one shows on cards under 14rem (below). */
+  .card-package__tags--collapsed .card-package__tag--extra,
+  .card-package__more--narrow {
+    display: none;
   }
 
   .card-package__footer {
@@ -204,6 +224,49 @@
 
   .card-package__actions {
     display: none;
+  }
+
+  /* Cards under 14rem, the desktop grid's minimum: two per row on phones. */
+  @container card-package (width < 14rem) {
+    .card-package__content {
+      gap: var(--gap-xs);
+    }
+
+    .card-package__title {
+      font-size: var(--font-size-body-lg);
+    }
+
+    .card-package__author,
+    .card-package__description {
+      font-size: var(--font-size-body-sm);
+    }
+
+    .card-package__description {
+      -webkit-line-clamp: 3;
+    }
+
+    /* One line: a long category name ellipsizes to leave room for "+n". */
+    .card-package__tags--collapsed {
+      flex-wrap: nowrap;
+    }
+
+    .card-package__tags--collapsed > * {
+      min-width: 0;
+    }
+
+    .card-package__tags--collapsed .card-package__tag--extra-narrow,
+    .card-package__more--wide {
+      display: none;
+    }
+
+    .card-package__more--narrow {
+      display: inline-flex;
+      flex: none;
+    }
+
+    .card-package__footer {
+      gap: var(--gap-xs);
+    }
   }
 
   /* ── List layout (html[data-card-layout="list"]) ─────────────────────────
@@ -252,6 +315,15 @@
 
   :root[data-card-layout="list"] .card-package__badges {
     display: flex;
+  }
+
+  /* List cards are wide enough to show every category. */
+  :root[data-card-layout="list"] .card-package__tags .card-package__tag--extra {
+    display: inline-flex;
+  }
+
+  :root[data-card-layout="list"] .card-package__more {
+    display: none;
   }
 
   :root[data-card-layout="list"] .card-package__footer {
