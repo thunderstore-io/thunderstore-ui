@@ -1,11 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildPageHref,
   parseIntListParam,
   parsePageParam,
   parseSearchParam,
+  setParamsBlobValue,
 } from "../searchParamsUtils";
+
+describe("utils.searchParamsUtils.setParamsBlobValue", () => {
+  const blob = { search: "", nsfw: false, page: 3 };
+
+  it("goes back to page 1 when a filter changes", () => {
+    const setter = vi.fn();
+    setParamsBlobValue(setter, blob, "nsfw")(true);
+    expect(setter).toHaveBeenCalledWith({ ...blob, nsfw: true, page: 1 });
+  });
+
+  it("sets the page that was asked for", () => {
+    const setter = vi.fn();
+    setParamsBlobValue(setter, blob, "page")(4);
+    expect(setter).toHaveBeenCalledWith({ ...blob, page: 4 });
+  });
+});
 
 describe("utils.searchParamsUtils.parsePageParam", () => {
   it("returns a valid 1-based page number", () => {

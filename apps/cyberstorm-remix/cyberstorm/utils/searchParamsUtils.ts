@@ -1,8 +1,12 @@
+/**
+ * A setter for one search param. Every param except the page itself also goes
+ * back to page 1, because the old page number belongs to the old results.
+ */
 export function setParamsBlobValue<
-  SearchParamsType,
+  SearchParamsType extends { page: number },
   K extends keyof SearchParamsType,
 >(setter: (v: SearchParamsType) => void, oldBlob: SearchParamsType, key: K) {
-  return (v: SearchParamsType[K]) => setter({ ...oldBlob, [key]: v });
+  return (v: SearchParamsType[K]) => setter({ ...oldBlob, page: 1, [key]: v });
 }
 
 /**

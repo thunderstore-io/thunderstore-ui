@@ -279,6 +279,12 @@ export function PackageSearch(props: Props) {
         searchParamsBlobRef.current !== debouncedSearchParamsBlob)
     ) {
       if (searchParamsBlobRef.current !== debouncedSearchParamsBlob) {
+        // Read first: synchronizeSearchParams edits searchParams in place.
+        const currentSearchParams = searchParamsToBlob(
+          searchParams,
+          sortedSections
+        );
+
         const { useReplace, resetPage, newPage } = synchronizeSearchParams(
           searchParams,
           debouncedSearchParamsBlob,
@@ -295,11 +301,11 @@ export function PackageSearch(props: Props) {
           sortedSections
         );
 
+        // Navigate when the URL changes. The previous blob can't tell: it may
+        // hold a page click that a filter change overruled, and that page would
+        // then never open.
         if (
-          !compareSearchParamBlobs(
-            uncommittedSearchParams,
-            searchParamsBlobRef.current
-          )
+          !compareSearchParamBlobs(uncommittedSearchParams, currentSearchParams)
         ) {
           const isOnlyPageChange = !resetPage && newPage !== currentPage;
 
