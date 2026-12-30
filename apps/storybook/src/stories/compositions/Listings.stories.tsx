@@ -21,6 +21,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SideBySide, States, compositionParameters } from "./compare";
 import {
   community,
+  longPackage,
   modPackage,
   plainPackage,
   tableHeaders,
@@ -103,6 +104,13 @@ function Listings({ scope }: { scope: string }) {
         </Drawer>
       </div>
 
+      <States title="Package card with long content, desktop and phone width">
+        {[224, 158].map((width) => (
+          <div key={width} style={{ width }}>
+            <CardPackage packageData={longPackage} isLiked={false} />
+          </div>
+        ))}
+      </States>
       <States title="Tag variants">
         {TagVariantsList.map((variant) => (
           <Tag key={variant} csVariant={variant}>

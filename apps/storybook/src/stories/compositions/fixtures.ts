@@ -37,6 +37,23 @@ export const plainPackage = {
   categories: [],
 } as PackageListing;
 
+export const longPackage = {
+  ...plainPackage,
+  name: "long-content",
+  slug: "long-content",
+  description:
+    "All-in-one quality of life: storage and crafting from chests, station automation, building and wards, farming, animals, portals, bosses, progression, difficulty, raids, creature infusions and a server-synced admin panel in 16 languages.",
+  categories: [
+    "AI Generated",
+    "Audio",
+    "Building",
+    "Client-side",
+    "Crafting",
+    "Enemies",
+    "Gear",
+  ].map((name) => ({ id: name, name, slug: name.toLowerCase() })),
+} as PackageListing;
+
 export const community = {
   name: "Valheim",
   identifier: "valheim",

@@ -185,6 +185,13 @@
     justify-content: flex-start;
   }
 
+  /* Categories past the limit hide behind the "+n" toggle. Each limit has its
+     own toggle; the narrow one shows on cards under 14rem (below). */
+  .card-package__tags--collapsed .card-package__tag--extra,
+  .card-package__more--narrow {
+    display: none;
+  }
+
   .card-package__footer {
     display: flex;
     flex-direction: column;
@@ -238,6 +245,25 @@
       -webkit-line-clamp: 3;
     }
 
+    /* One line: a long category name ellipsizes to leave room for "+n". */
+    .card-package__tags--collapsed {
+      flex-wrap: nowrap;
+    }
+
+    .card-package__tags--collapsed > * {
+      min-width: 0;
+    }
+
+    .card-package__tags--collapsed .card-package__tag--extra-narrow,
+    .card-package__more--wide {
+      display: none;
+    }
+
+    .card-package__more--narrow {
+      display: inline-flex;
+      flex: none;
+    }
+
     .card-package__footer {
       gap: var(--gap-xs);
     }
@@ -289,6 +315,15 @@
 
   :root[data-card-layout="list"] .card-package__badges {
     display: flex;
+  }
+
+  /* List cards are wide enough to show every category. */
+  :root[data-card-layout="list"] .card-package__tags .card-package__tag--extra {
+    display: inline-flex;
+  }
+
+  :root[data-card-layout="list"] .card-package__more {
+    display: none;
   }
 
   :root[data-card-layout="list"] .card-package__footer {
