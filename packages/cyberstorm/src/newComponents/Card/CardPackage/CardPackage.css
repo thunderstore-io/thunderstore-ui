@@ -4,11 +4,14 @@
     display: grid;
     grid-template:
       "image" auto
-      "content" 1fr;
+      "content" 1fr / minmax(0, 1fr);
     border-radius: var(--card-package-border-radius);
     overflow-wrap: anywhere;
     background-color: var(--card-package-background-color);
     transition: var(--card-package-transition);
+
+    /* Lets the card's contents adapt to its own width. */
+    container: card-package / inline-size;
   }
 
   .card-package__media {
@@ -52,11 +55,14 @@
   .card-package__content {
     display: grid;
     grid-area: content;
+
+    /* minmax(0, 1fr): a long category name ellipsizes instead of widening the
+       card. */
     grid-template:
       "info" auto
       "desc" 1fr
       "tags" auto
-      "footer" auto;
+      "footer" auto / minmax(0, 1fr);
     gap: var(--gap-sm);
     padding: 0.75rem;
   }
@@ -204,6 +210,26 @@
 
   .card-package__actions {
     display: none;
+  }
+
+  /* Cards under 14rem, the desktop grid's minimum: two per row on phones. */
+  @container card-package (width < 14rem) {
+    .card-package__content {
+      gap: var(--gap-xs);
+    }
+
+    .card-package__title {
+      font-size: var(--font-size-body-lg);
+    }
+
+    .card-package__author,
+    .card-package__description {
+      font-size: var(--font-size-body-sm);
+    }
+
+    .card-package__footer {
+      gap: var(--gap-xs);
+    }
   }
 
   /* ── List layout (html[data-card-layout="list"]) ─────────────────────────

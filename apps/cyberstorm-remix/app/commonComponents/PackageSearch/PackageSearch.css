@@ -199,6 +199,10 @@
 
     .package-search__grid {
       grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+
+      > .skeleton {
+        height: 24rem;
+      }
     }
 
     .package-search__sidebar {
@@ -229,24 +233,15 @@
       justify-content: center;
     }
 
+    /* Phones always get two columns. An auto-fill minimum can't promise that:
+       two 10rem columns and the gap need 332px, and a 360px screen has 328px. */
     .package-search__grid {
-      grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-
-      > .skeleton {
-        height: 28rem;
-      }
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .package-search__content {
       gap: 0.5rem;
       align-self: stretch;
-    }
-  }
-
-  /* This is added for better grid on phones */
-  @container container (width <= 416px) {
-    .package-search__grid {
-      grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
     }
   }
 }
